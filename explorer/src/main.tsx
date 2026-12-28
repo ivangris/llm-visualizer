@@ -3,15 +3,10 @@ import { createRoot } from "react-dom/client";
 import {
   BookOpen,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   Check,
   Copy,
   Split,
   Box,
-  RotateCcw,
-  Play,
-  Pause,
   SlidersHorizontal,
   Sparkles,
   Network,
@@ -34,8 +29,11 @@ import "@fontsource-variable/space-grotesk";
 import "./style.css";
 import recordings from "./examples.json";
 import branches from "./branches.json";
+import { Playback } from "./Playback";
+import { PathComparison, type PathPair } from "./PathComparison";
 import { Attention } from "./AttentionView";
 import "./explore.css";
+import "./compare.css";
 import {
   checkInput,
   models,
@@ -45,12 +43,11 @@ import {
 } from "./engine.ts";
 import { empty, word, type Layout } from "./utils.ts";
 import { Tree } from "./Tree";
-import { Inspector } from "./Inspector";
+import { Inspector, RunDetails } from "./Inspector";
 import { Learn, Settings, Confirm } from "./Dialogs";
 
 const examples = recordings as Example[];
 const initial = examples[0];
-const speeds = [0.25, 0.5, 1, 1.5, 2, 3];
 const blankRuns = () => models.map(() => empty());
 function recorded(ex: Example) {
   return models.map((_, k) => ex.pair[k] ?? empty());
@@ -64,7 +61,32 @@ type Snapshot = {
   index: number;
   other: number;
 };
+const story = branches.find(
+  (b) =>
+    b.n === 0 && b.index === 0 && b.trace.steps[2].choices[0].token === " who",
+)!;
+const lesson: PathPair = {
+  paths: [initial.pair[0], story.trace],
+  model: models[0].name,
+  prompt: initial.prompt,
+  options: initial.options,
+  split: story.ids.length,
+  recorded: [true, true],
+};
+const sharedLesson =
+  new URLSearchParams(location.search).get("demo") === "one-word";
+
 function App() {
+  const [viewing, setComparison] = useState<PathPair | null>(
+    sharedLesson ? lesson : null,
+  );
+  const [pathTime, pathSeek] = useState(lesson.split);
+  const [pathSpeed, pathPace] = useState(0.5);
+  function openPaths(pair: PathPair) {
+    stop();
+    setComparison(pair);
+    pathSeek(pair.split);
+  }
   const [compare, dual] = useState(false);
   const [index, model] = useState(0);
   const [other, second] = useState(1);
@@ -94,7 +116,11 @@ function App() {
   const jobs = useRef<Worker[]>([]);
   const accepted = useRef(new Set<number>());
   const ids = compare ? [index, other] : [index];
-  const max = Math.max(...ids.map((k) => runs[k].steps.length));
+  const max = viewing
+    ? Math.max(...viewing.paths.map((t) => t.steps.length))
+    : Math.max(...ids.map((k) => runs[k].steps.length));
+  const current = viewing ? pathTime : time;
+  const rate = viewing ? pathSpeed : speed;
   const changed =
     prompt !== actual.prompt ||
     JSON.stringify(options) !== JSON.stringify(actual.options);
@@ -134,43 +160,50 @@ function App() {
   }
   function scrub(t: number) {
     play(false);
-    cursor(Math.max(0, Math.min(t, max)), focus.index);
+    if (viewing) pathSeek(Math.max(0, Math.min(t, max)));
+    else cursor(Math.max(0, Math.min(t, max)), focus.index);
   }
   function toggle() {
     if (playing) {
       play(false);
       return;
     }
-    if (time >= max && !busy) cursor(0, focus.index);
+    if (current >= max && !busy) scrub(0);
     play(true);
   }
   useEffect(() => {
     if (!playing) return;
-    if (time >= max) {
+    if (current >= max) {
       if (!busy) play(false);
       return;
     }
-    const timer = setTimeout(() => cursor(time + 1, focus.index), 1100 / speed);
+    const timer = setTimeout(
+      () => (viewing ? pathSeek(pathTime + 1) : cursor(time + 1, focus.index)),
+      1100 / rate,
+    );
     return () => clearTimeout(timer);
-  }, [playing, time, speed, max === time, busy, focus.index]);
+  }, [playing, current, rate, max === current, busy, focus.index, viewing]);
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (
         dialog ||
-        /INPUT|BUTTON|SELECT|TEXTAREA/.test((e.target as HTMLElement).tagName)
+        /INPUT|BUTTON|SELECT|TEXTAREA|SUMMARY/.test(
+          (e.target as HTMLElement).tagName,
+        )
       )
         return;
       if (e.key === " " && max) {
         e.preventDefault();
         toggle();
       }
-      if (e.key === "ArrowRight") scrub(time + 1);
-      if (e.key === "ArrowLeft") scrub(time - 1);
+      if (e.key === "ArrowRight") scrub(current + 1);
+      if (e.key === "ArrowLeft") scrub(current - 1);
     }
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   });
   function replay(ex: Example, comma = false) {
+    setComparison(null);
     stop();
     warn("");
     force([]);
@@ -191,6 +224,10 @@ function App() {
     cursor(comma ? 15 : 4, k, data);
   }
   function switchView(next: boolean) {
+    if (viewing) {
+      setComparison(null);
+      play(false);
+    }
     if (next === compare) return;
     play(false);
     dual(next);
@@ -436,6 +473,29 @@ function App() {
   const text = (k: number) =>
     runs[k].steps[Math.min(time, runs[k].steps.length) - 1]?.text || "";
   const limit = busy ? Math.max(max, options.depth) : max;
+  const playback = {
+    time: current,
+    max,
+    limit: viewing ? max : limit,
+    playing,
+    speed: rate,
+    scrub,
+    toggle,
+    pace: viewing ? pathPace : pace,
+  };
+  function compareFork() {
+    const prior = history.at(-1);
+    if (!prior) return;
+    const original = prior.runs[index];
+    openPaths({
+      paths: [original, runs[index]],
+      split: prior.focus.i + 1,
+      prompt: actual.prompt,
+      model: models[index].name,
+      options: actual.options,
+      recorded: [prior.actual.replay, actual.replay],
+    });
+  }
   const factCheck =
     actual.replay && actual.options.mode === "chat" && !history.length;
   return (
@@ -450,9 +510,11 @@ function App() {
             {[false, true].map((b) => (
               <button
                 key={String(b)}
-                aria-pressed={compare === b}
+                aria-pressed={(viewing ? true : compare) === b}
                 disabled={busy}
-                onClick={() => switchView(b)}
+                onClick={() => {
+                  if (!viewing || !b) switchView(b);
+                }}
               >
                 {b ? <Split /> : <Network />}
                 {b ? "Compare" : "Explore"}
@@ -486,11 +548,19 @@ function App() {
       <main className="wrap">
         <div className="intro">
           <div>
-            <h1>{compare ? "Compare models" : "Next-token explorer"}</h1>
+            <h1>
+              {viewing
+                ? "Compare paths"
+                : compare
+                  ? "Compare models"
+                  : "Next-token explorer"}
+            </h1>
             <p>
-              {compare
-                ? "Watch two models continue the same prompt, one token at a time."
-                : "See how a language model builds a response, one token at a time."}
+              {viewing
+                ? "One model, one prompt. Change a word and watch the next prediction."
+                : compare
+                  ? "Watch two models continue the same prompt, one token at a time."
+                  : "See how a language model builds a response, one token at a time."}
             </p>
           </div>
           <label className="dropdown examples">
@@ -502,14 +572,17 @@ function App() {
               aria-label="Try an example"
               value=""
               onChange={(e) =>
-                e.target.value === "comma"
-                  ? replay(examples[1], true)
-                  : replay(examples[Number(e.target.value)])
+                e.target.value === "one-word"
+                  ? openPaths(lesson)
+                  : e.target.value === "comma"
+                    ? replay(examples[1], true)
+                    : replay(examples[Number(e.target.value)])
               }
             >
               <option value="" disabled>
                 Recorded examples
               </option>
+              <option value="one-word">One word, two paths</option>
               <option value="comma">Why did the comma win?</option>
               {examples.map((ex, i) => (
                 <option key={i} value={i}>
@@ -521,389 +594,391 @@ function App() {
             </select>
           </label>
         </div>
-        <form
-          className="prompt card"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!busy) requestRun();
-          }}
-        >
-          <label className="entry">
-            <TextCursorInput />
-            <input
-              aria-label="Prompt"
-              value={prompt}
-              maxLength={400}
+        {(compare || viewing) && (
+          <div className="views compareSwitch">
+            <button
+              aria-pressed={!viewing}
               disabled={busy}
-              onChange={(e) => {
-                write(e.target.value);
-                warn("");
-              }}
-              placeholder={
-                options.mode === "chat" ? "Ask a question" : "Start a sentence"
+              onClick={() => switchView(true)}
+            >
+              <Split />
+              Models
+            </button>
+            <button
+              aria-pressed={!!viewing}
+              disabled={busy}
+              onClick={() =>
+                history.length ? compareFork() : openPaths(lesson)
               }
-            />
-          </label>
-          <div className={"actions" + (compare ? " pairs" : "")}>
-            {ids.map((id, slot) => (
-              <label key={slot} className="dropdown model">
-                <Box />
-                {models[id].name}
-                <ChevronDown size={15} />
-                <select
-                  disabled={busy}
-                  aria-label={slot ? "Second model" : "Model"}
-                  value={id}
-                  onChange={(e) => chooseModel(slot, +e.target.value)}
-                >
-                  {models.map((m, k) => (
-                    <option
-                      key={k}
-                      value={k}
-                      disabled={
-                        (compare && ids[1 - slot] === k) ||
-                        (!m.chat && options.mode === "chat")
-                      }
-                    >
-                      {m.name}
-                      {!m.chat && options.mode === "chat"
-                        ? " (stories only)"
-                        : ""}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ))}
-            <button
-              type="button"
-              disabled={busy}
-              aria-label="Generation settings"
-              title="Generation settings"
-              className="adjust"
-              onClick={() => show("settings")}
             >
-              <SlidersHorizontal />
+              <GitFork />
+              Paths
             </button>
-            {busy ? (
-              <button
-                type="button"
-                className="primary"
-                onClick={() => cancel.current()}
-              >
-                <X />
-                Stop
-              </button>
-            ) : (
-              <button
-                type="submit"
-                className="primary"
-                disabled={!prompt.trim()}
-              >
-                <Sparkles />
-                Generate
-              </button>
-            )}
-          </div>
-        </form>
-        {error ? (
-          <div className="notice error" role="alert">
-            <ShieldAlert />
-            {error}
-            <button
-              className="icon"
-              onClick={() => warn("")}
-              aria-label="Dismiss"
-            >
-              <X />
-            </button>
-          </div>
-        ) : busy ? (
-          <div className="notice" role="status">
-            <LoaderCircle className="spin" />
-            {status}
-          </div>
-        ) : changed ? (
-          <div className="notice">
-            <Radio />
-            Press Generate to apply your changes. The previous run is still
-            shown.
-          </div>
-        ) : null}
-        {factCheck && (
-          <div className="notice">
-            <Lightbulb />
-            Fact check: LLM means large language model. Both models invent a
-            different definition in this replay. Watch the probabilities as they
-            get it wrong.
           </div>
         )}
-        <div className={"workspace" + (compare ? " compare" : "")}>
-          <div className="mainCol">
-            <div className="viewRow">
-              <div className="views">
-                <button aria-pressed={!attention} onClick={() => lens(false)}>
-                  <ListTree />
-                  Token tree
-                </button>
-                <button aria-pressed={attention} onClick={() => lens(true)}>
-                  <Eye />
-                  Attention
-                </button>
-              </div>
-              {history.length > 0 ? (
-                <button className="undo" disabled={busy} onClick={undo}>
-                  <Undo2 />
-                  Undo branch
-                </button>
-              ) : (
-                <span className="tip">
-                  {attention
-                    ? "Select an earlier token to see its share."
-                    : "Choose a gray token to try another path."}
-                </span>
-              )}
-            </div>
-            {attention ? (
-              <div className="trees">
-                {ids.map((k) => (
-                  <Attention
-                    key={k}
-                    trace={runs[k]}
-                    i={
-                      focus.index === k
-                        ? focus.i
-                        : Math.min(time, runs[k].steps.length) - 1
-                    }
-                    name={models[k].name}
-                    inspect={(i, j) => {
-                      play(false);
-                      select({ index: k, i, j });
-                    }}
-                    choice={focus.index === k ? focus.j : 0}
-                    active={focus.index === k}
-                  />
+        {viewing ? (
+          <div className="pathMode">
+            <PathComparison
+              key={viewing.prompt + viewing.split}
+              pair={viewing}
+              time={current}
+              playing={playing}
+              pause={() => play(false)}
+              jump={scrub}
+            >
+              <Playback {...playback} />
+            </PathComparison>
+          </div>
+        ) : (
+          <>
+            <form
+              className="prompt card"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!busy) requestRun();
+              }}
+            >
+              <label className="entry">
+                <TextCursorInput />
+                <input
+                  aria-label="Prompt"
+                  value={prompt}
+                  maxLength={400}
+                  disabled={busy}
+                  onChange={(e) => {
+                    write(e.target.value);
+                    warn("");
+                  }}
+                  placeholder={
+                    options.mode === "chat"
+                      ? "Ask a question"
+                      : "Start a sentence"
+                  }
+                />
+              </label>
+              <div className={"actions" + (compare ? " pairs" : "")}>
+                {ids.map((id, slot) => (
+                  <label key={slot} className="dropdown model">
+                    <Box />
+                    {models[id].name}
+                    <ChevronDown size={15} />
+                    <select
+                      disabled={busy}
+                      aria-label={slot ? "Second model" : "Model"}
+                      value={id}
+                      onChange={(e) => chooseModel(slot, +e.target.value)}
+                    >
+                      {models.map((m, k) => (
+                        <option
+                          key={k}
+                          value={k}
+                          disabled={
+                            (compare && ids[1 - slot] === k) ||
+                            (!m.chat && options.mode === "chat")
+                          }
+                        >
+                          {m.name}
+                          {!m.chat && options.mode === "chat"
+                            ? " (stories only)"
+                            : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                 ))}
-              </div>
-            ) : (
-              <div className="trees">
-                {ids.map((k) => (
-                  <Tree
-                    key={k}
-                    steps={runs[k].steps.slice(0, time)}
-                    prompt={actual.prompt}
-                    title={models[k].name}
-                    replay={actual.replay}
-                    layout={layout}
-                    setLayout={arrange}
-                    inspect={(i, j) => inspect(k, i, j)}
-                    focus={Math.min(time, runs[k].steps.length) - 1}
-                    inspected={focus.index === k ? focus.i : -1}
-                    selected={focus.j}
-                    compact={compare}
-                    focusOn={auto}
-                    onFocus={() => follow(!auto)}
-                    branches={compare ? 3 : 5}
-                  />
-                ))}
-              </div>
-            )}
-            {!!path.length && (
-              <div className="branchBar">
-                <GitFork />
-                <span>
-                  Try <b>“{word(selected.choices[focus.j].token)}”</b> instead
-                  of <b>“{word(selected.choices[0].token)}”</b>
-                  {blocked &&
-                    !busy &&
-                    !changed &&
-                    " · Filtered out or end of answer"}
-                </span>
-                <button className="primary" disabled={blocked} onClick={fork}>
-                  {recordedBranch ? "Play this branch" : "Continue here"}
+                <button
+                  type="button"
+                  disabled={busy}
+                  aria-label="Generation settings"
+                  title="Generation settings"
+                  className="adjust"
+                  onClick={() => show("settings")}
+                >
+                  <SlidersHorizontal />
                 </button>
+                {busy ? (
+                  <button
+                    type="button"
+                    className="primary"
+                    onClick={() => cancel.current()}
+                  >
+                    <X />
+                    Stop
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    className="primary"
+                    disabled={!prompt.trim()}
+                  >
+                    <Sparkles />
+                    Generate
+                  </button>
+                )}
+              </div>
+            </form>
+            {error ? (
+              <div className="notice error" role="alert">
+                <ShieldAlert />
+                {error}
                 <button
                   className="icon"
-                  aria-label="Cancel branch"
-                  onClick={() => select({ ...focus, j: 0 })}
+                  onClick={() => warn("")}
+                  aria-label="Dismiss"
                 >
                   <X />
                 </button>
               </div>
+            ) : busy ? (
+              <div className="notice" role="status">
+                <LoaderCircle className="spin" />
+                {status}
+              </div>
+            ) : changed ? (
+              <div className="notice">
+                <Radio />
+                Press Generate to apply your changes. The previous run is still
+                shown.
+              </div>
+            ) : null}
+            {factCheck && (
+              <div className="notice">
+                <Lightbulb />
+                Fact check: LLM means large language model. Both models invent a
+                different definition in this replay. Watch the probabilities as
+                they get it wrong.
+              </div>
             )}
-            <div className="transport card">
-              <div className="player">
-                <button
-                  className="icon"
-                  aria-label="Reset to start"
-                  title="Reset to start"
-                  onClick={() => scrub(0)}
-                >
-                  <RotateCcw />
-                </button>
-                <button
-                  className="icon"
-                  aria-label="Previous token"
-                  disabled={!time}
-                  onClick={() => scrub(time - 1)}
-                >
-                  <ChevronLeft />
-                </button>
-                <button
-                  className="play"
-                  aria-label={playing ? "Pause" : "Play"}
-                  onClick={toggle}
-                >
-                  {playing ? (
-                    <Pause fill="currentColor" />
+            <div className={"workspace" + (compare ? " compare" : "")}>
+              <div className="mainCol">
+                <div className="viewRow">
+                  <div className="views">
+                    <button
+                      aria-pressed={!attention}
+                      onClick={() => lens(false)}
+                    >
+                      <ListTree />
+                      Token tree
+                    </button>
+                    <button aria-pressed={attention} onClick={() => lens(true)}>
+                      <Eye />
+                      Attention
+                    </button>
+                  </div>
+                  {history.length > 0 ? (
+                    <div className="compareActions">
+                      <button
+                        className="undo"
+                        disabled={busy}
+                        onClick={compareFork}
+                      >
+                        <Split />
+                        Compare paths
+                      </button>
+                      <button className="undo" disabled={busy} onClick={undo}>
+                        <Undo2 />
+                        Undo branch
+                      </button>
+                    </div>
                   ) : (
-                    <Play fill="currentColor" />
+                    <span className="tip">
+                      {attention
+                        ? "Select an earlier token to see its share."
+                        : "Choose a gray token to try another path."}
+                    </span>
                   )}
-                </button>
-                <button
-                  className="icon"
-                  aria-label="Next token"
-                  disabled={time >= max}
-                  onClick={() => scrub(time + 1)}
-                >
-                  <ChevronRight />
-                </button>
-              </div>
-              <label className="timeline">
-                <input
-                  type="range"
-                  aria-label="Playback step"
-                  value={time}
-                  min="0"
-                  max={max}
-                  style={{
-                    background:
-                      "linear-gradient(90deg,var(--violet) " +
-                      (time / (max || 1)) * 100 +
-                      "%,#353441 0)",
-                  }}
-                  onChange={(e) => scrub(+e.target.value)}
-                />
-              </label>
-              <div className="count">
-                Step <b>{time}</b> / {limit}
-              </div>
-              <label className="dropdown speed">
-                {speed}x<ChevronDown size={14} />
-                <select
-                  aria-label="Playback speed"
-                  value={speed}
-                  onChange={(e) => pace(+e.target.value)}
-                >
-                  {speeds.map((x) => (
-                    <option key={x} value={x}>
-                      {x}x
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            <div className="card response">
-              <header>
-                <MessageSquareText />
-                Generated text
-                <span className="push" />
-                {divergence >= 0 && (
-                  <span className="diff">Split at step {divergence + 1}</span>
+                </div>
+                {attention ? (
+                  <div className="trees">
+                    {ids.map((k) => (
+                      <Attention
+                        key={k}
+                        trace={runs[k]}
+                        i={
+                          focus.index === k
+                            ? focus.i
+                            : Math.min(time, runs[k].steps.length) - 1
+                        }
+                        name={models[k].name}
+                        inspect={(i, j) => {
+                          play(false);
+                          select({ index: k, i, j });
+                        }}
+                        choice={focus.index === k ? focus.j : 0}
+                        active={focus.index === k}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="trees">
+                    {ids.map((k) => (
+                      <Tree
+                        key={k}
+                        steps={runs[k].steps.slice(0, time)}
+                        prompt={actual.prompt}
+                        title={models[k].name}
+                        replay={actual.replay}
+                        layout={layout}
+                        setLayout={arrange}
+                        inspect={(i, j) => inspect(k, i, j)}
+                        focus={Math.min(time, runs[k].steps.length) - 1}
+                        inspected={focus.index === k ? focus.i : -1}
+                        selected={focus.j}
+                        compact={compare}
+                        focusOn={auto}
+                        onFocus={() => follow(!auto)}
+                        branches={compare ? 3 : 5}
+                      />
+                    ))}
+                  </div>
                 )}
-                <button
-                  title="Copy text"
-                  aria-label="Copy text"
-                  className="icon"
-                  onClick={async () => {
-                    try {
-                      await navigator.clipboard.writeText(
-                        ids
-                          .map(
-                            (k) =>
-                              (compare ? models[k].name + "\n" : "") +
-                              actual.prompt +
-                              (actual.options.mode === "chat" ? "\n" : "") +
-                              text(k),
-                          )
-                          .join("\n\n"),
-                      );
-                      copy(true);
-                      setTimeout(() => copy(false), 1400);
-                    } catch {
-                      warn(
-                        "Clipboard unavailable. Select the generated text to copy it.",
-                      );
-                    }
-                  }}
-                >
-                  {copied ? <Check /> : <Copy />}
-                </button>
-              </header>
-              {ids.map((k) => (
-                <div className="answer" key={k}>
-                  {compare && <small>{models[k].name}</small>}
-                  <span>{actual.prompt}</span>
-                  {actual.options.mode === "chat" && <br />}
-                  <b>{text(k)}</b>
-                  <i className={playing ? "blink" : ""} />
+                {!!path.length && (
+                  <div className="branchBar">
+                    <GitFork />
+                    <span>
+                      Try <b>“{word(selected.choices[focus.j].token)}”</b>{" "}
+                      instead of <b>“{word(selected.choices[0].token)}”</b>
+                      {blocked &&
+                        !busy &&
+                        !changed &&
+                        " · Filtered out or end of answer"}
+                    </span>
+                    <button
+                      className="primary"
+                      disabled={blocked}
+                      onClick={fork}
+                    >
+                      {recordedBranch ? "Play this branch" : "Continue here"}
+                    </button>
+                    <button
+                      className="icon"
+                      aria-label="Cancel branch"
+                      onClick={() => select({ ...focus, j: 0 })}
+                    >
+                      <X />
+                    </button>
+                  </div>
+                )}
+                <Playback {...playback} />
+                <div className="card response">
+                  <header>
+                    <MessageSquareText />
+                    Generated text
+                    <span className="push" />
+                    {divergence >= 0 && (
+                      <span className="diff">
+                        Split at step {divergence + 1}
+                      </span>
+                    )}
+                    <button
+                      title="Copy text"
+                      aria-label="Copy text"
+                      className="icon"
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(
+                            ids
+                              .map(
+                                (k) =>
+                                  (compare ? models[k].name + "\n" : "") +
+                                  actual.prompt +
+                                  (actual.options.mode === "chat" ? "\n" : "") +
+                                  text(k),
+                              )
+                              .join("\n\n"),
+                          );
+                          copy(true);
+                          setTimeout(() => copy(false), 1400);
+                        } catch {
+                          warn(
+                            "Clipboard unavailable. Select the generated text to copy it.",
+                          );
+                        }
+                      }}
+                    >
+                      {copied ? <Check /> : <Copy />}
+                    </button>
+                  </header>
+                  {ids.map((k) => (
+                    <div className="answer" key={k}>
+                      {compare && <small>{models[k].name}</small>}
+                      <span>{actual.prompt}</span>
+                      {actual.options.mode === "chat" && <br />}
+                      <b>{text(k)}</b>
+                      <i className={playing ? "blink" : ""} />
+                    </div>
+                  ))}
+                  {!!history.length && (
+                    <div className="oldAnswer">
+                      <span>Previous path</span>{" "}
+                      {history.at(-1)?.runs[index]?.steps.at(-1)?.text}
+                    </div>
+                  )}
+                  {!busy && time === max && (
+                    <p className="end">
+                      {ids
+                        .map(
+                          (k) =>
+                            (compare ? models[k].name + ": " : "") +
+                            (runs[k].stop || "Stopped") +
+                            " · " +
+                            runs[k].steps.length +
+                            " steps",
+                        )
+                        .join(" / ")}
+                    </p>
+                  )}
                 </div>
-              ))}
-              {!!history.length && (
-                <div className="oldAnswer">
-                  <span>Previous path</span>{" "}
-                  {history.at(-1)?.runs[index]?.steps.at(-1)?.text}
-                </div>
-              )}
-              {!busy && time === max && (
-                <p className="end">
-                  {ids
-                    .map(
-                      (k) =>
-                        (compare ? models[k].name + ": " : "") +
-                        (runs[k].stop || "Stopped") +
-                        " · " +
-                        runs[k].steps.length +
-                        " steps",
-                    )
-                    .join(" / ")}
-                </p>
-              )}
+                <RunDetails
+                  trace={trace}
+                  i={focus.i}
+                  selected={focus.j}
+                  options={actual.options}
+                  name={models[focus.index].name}
+                />
+              </div>
+              <Inspector
+                key={actual.prompt + focus.index}
+                model={compare ? models[focus.index].name : ""}
+                trace={trace}
+                i={focus.i}
+                selected={focus.j}
+                inspect={(i, j) => inspect(focus.index, i, j)}
+                busy={busy || changed}
+                blocked={blocked}
+                recorded={!!recordedBranch}
+                options={actual.options}
+                prompt={actual.prompt}
+                fork={fork}
+              />
             </div>
-          </div>
-          <Inspector
-            key={actual.prompt + focus.index}
-            model={compare ? models[focus.index].name : ""}
-            trace={trace}
-            i={focus.i}
-            selected={focus.j}
-            inspect={(i, j) => inspect(focus.index, i, j)}
-            busy={busy || changed}
-            blocked={blocked}
-            recorded={!!recordedBranch}
-            options={actual.options}
-            prompt={actual.prompt}
-            fork={fork}
-          />
-        </div>
-        <div className="caption">
-          <span>
-            <i />
-            Selected path
-          </span>
-          <span>
-            <i />
-            Alternative
-          </span>
-          <span className="push" />
-          <Layers size={15} />{" "}
-          {actual.replay ? "Recorded model output" : "Browser inference"} · T ={" "}
-          {actual.options.temperature}
-        </div>
+            <div className="caption">
+              <span>
+                <i />
+                Selected path
+              </span>
+              <span>
+                <i />
+                Alternative
+              </span>
+              <span className="push" />
+              <Layers size={15} />{" "}
+              {actual.replay ? "Recorded model output" : "Browser inference"} ·
+              T = {actual.options.temperature}
+            </div>
+          </>
+        )}
       </main>
       {dialog === "guide" && (
         <Learn
           close={back}
-          tokens={trace.input.length ? trace.input : initial.pair[0].input}
+          tokens={
+            viewing
+              ? viewing.paths[0].input
+              : trace.input.length
+                ? trace.input
+                : initial.pair[0].input
+          }
         />
       )}
       {dialog === "settings" && (

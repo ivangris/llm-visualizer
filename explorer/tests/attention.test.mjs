@@ -5,6 +5,28 @@ import { readAttention, exposeAttention } from "../src/attention.ts";
 import { pct } from "../src/utils.ts";
 const recordings = JSON.parse(readFileSync("src/examples.json", "utf8"));
 const branches = JSON.parse(readFileSync("src/branches.json", "utf8"));
+test("One word, two paths: attention changes after the split, not before", () => {
+  const original = recordings[0].pair[0];
+  const fork = branches.find(
+    ({ n, index, trace }) =>
+      n === 0 && index === 0 && trace.steps[2]?.choices[0].token === " who",
+  ).trace;
+  const boy = original.input.length + 1;
+  assert.equal(original.steps[1].choices[0].token, " boy");
+  assert.equal(original.steps[2].choices[0].token, " named");
+  assert.deepEqual(original.steps[2].attention, fork.steps[2].attention);
+  assert.equal(pct(original.steps[2].attention[boy]), "21.4%");
+  const next = [original, fork].map((t) => t.steps[3]);
+  assert.equal(next[0].draw, next[1].draw);
+  assert.deepEqual(
+    next.map((s) => pct(s.attention[boy])),
+    ["5.2%", "8.1%"],
+  );
+  assert.deepEqual(
+    next.map((s) => s.choices[0].token),
+    [" Timmy", " was"],
+  );
+});
 test("only the last query contributes across heads", () => {
   assert.deepEqual(
     readAttention(

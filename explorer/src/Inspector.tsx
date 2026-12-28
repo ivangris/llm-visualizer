@@ -12,11 +12,12 @@ import { pct, label, word, pathChance } from "./utils.ts";
 type Props = {
   model: string;
   trace: Trace;
+  options: Options;
   i: number;
   selected: number;
   inspect: (i: number, j: number) => void;
   prompt: string;
-  options: Options;
+
   fork: () => void;
   busy: boolean;
   blocked: boolean;
@@ -115,14 +116,13 @@ export function Inspector({
   recorded,
 }: Props) {
   const [all, more] = useState(false);
-  const [details, show] = useState(false);
   const s = trace.steps[i];
   const c = s?.choices[selected];
   const visible = s?.choices
     .slice(0, all ? undefined : 5)
     .sort((a, b) => a.rank - b.rank);
   const other = 1 - visible?.reduce((p, x) => p + x.chance, 0);
-  const prob = pathChance(trace.steps.slice(0, i + 1));
+
   return (
     <aside className="card inspector">
       <div className="panelTitle">
@@ -153,7 +153,18 @@ export function Inspector({
               className="icon"
               title="How probabilities are calculated"
               aria-label="Explain probability"
-              onClick={() => show(!details)}
+              aria-controls="run-details"
+              onClick={() => {
+                const panel =
+                  document.querySelector<HTMLDetailsElement>("#run-details");
+                if (panel) {
+                  panel.open = true;
+                  panel.scrollIntoView({ block: "nearest" });
+                  panel
+                    .querySelector("summary")
+                    ?.focus({ preventScroll: true });
+                }
+              }}
             >
               <Info size={14} />
             </button>
@@ -217,67 +228,6 @@ export function Inspector({
               </div>
             </div>
           )}
-          <button
-            className="detailToggle"
-            onClick={() => show(!details)}
-            aria-expanded={details}
-          >
-            Under the hood{" "}
-            <ChevronDown size={16} className={details ? "flip" : ""} />
-          </button>
-          {details && (
-            <div className="metrics">
-              <p>
-                The model scores {s.vocab.toLocaleString("en-US")} possible
-                tokens. Temperature changes how strongly it favors the leaders.
-                Filters leave {s.eligible.toLocaleString("en-US")} in the draw.
-              </p>
-              <dl>
-                {[
-                  ["Token ID", c.id],
-                  ["Rank", "#" + c.rank],
-                  ["Model score (logit)", c.score.toFixed(3)],
-                  ["Before sampling settings", pct(c.raw)],
-                  ["After settings", pct(c.chance)],
-                  ["Uncertainty (entropy)", s.entropy.toFixed(2) + " bits"],
-                  [
-                    "Selected path so far",
-                    prob < 0.001
-                      ? (prob * 100).toExponential(2) + "%"
-                      : pct(prob),
-                  ],
-                ].map(([k, v]) => (
-                  <div key={k}>
-                    <dt>{k}</dt>
-                    <dd>{v}</dd>
-                  </div>
-                ))}
-              </dl>
-              <p>
-                More bits mean more uncertainty. Path probability multiplies the
-                selected chances. A manually picked branch shows the odds it
-                would have had by chance.
-              </p>
-              <b>Context before this step</b>
-              <div className="pieces">
-                {[
-                  ...trace.input,
-                  ...trace.steps.slice(0, i).map((v) => v.choices[0].token),
-                ].map((t, k) => (
-                  <code key={k}>{label(t)}</code>
-                ))}
-              </div>
-              <p>
-                Each block is one token. A dot marks a space. In answer mode,
-                extra tokens mark the roles in the conversation.
-              </p>
-              <b>Email guard · {options.guard ? "Passed" : "Off"}</b>
-              <p>
-                This local rule checks the prompt for email-like text. It cannot
-                detect every privacy or safety issue.
-              </p>
-            </div>
-          )}
         </>
       ) : (
         <div className="emptyPanel">
@@ -286,5 +236,90 @@ export function Inspector({
         </div>
       )}
     </aside>
+  );
+}
+
+type DetailsProps = Pick<Props, "trace" | "i" | "selected" | "options"> & {
+  name: string;
+};
+export function RunDetails({
+  trace,
+  i,
+  selected,
+  options,
+  name,
+}: DetailsProps) {
+  const s = trace.steps[i];
+  const c = s?.choices[selected];
+  if (!c) return null;
+  const prob = pathChance(trace.steps.slice(0, i)) * c.chance;
+  const context = [
+    ...trace.input,
+    ...trace.steps.slice(0, i).map((v) => v.choices[0].token),
+  ];
+  return (
+    <details id="run-details" className="card runDetails">
+      <summary className="detailToggle">
+        <ScanSearch size={17} /> Under the hood
+        <span className="push" />
+        <span className="detailName">
+          {name} · Step {i + 1} · “{word(c.token)}”
+        </span>
+        <ChevronDown size={16} />
+      </summary>
+      <div className="metrics">
+        <div>
+          <b>How the options compare</b>
+          <p>
+            The model scored {s.vocab.toLocaleString("en-US")} tokens.
+            Temperature changes how much the favorites stand out. Filters left{" "}
+            {s.eligible.toLocaleString("en-US")} options in the draw.
+          </p>
+          <dl>
+            {[
+              ["Token ID", c.id],
+              ["Rank", "#" + c.rank],
+              ["Model score (logit)", c.score.toFixed(3)],
+              ["Before sampling settings", pct(c.raw)],
+              ["After settings", pct(c.chance)],
+              ["Uncertainty (entropy)", s.entropy.toFixed(2) + " bits"],
+              [
+                selected
+                  ? "Path with this alternative"
+                  : "Selected path so far",
+                prob < 0.001 ? (prob * 100).toExponential(2) + "%" : pct(prob),
+              ],
+            ].map(([k, v]) => (
+              <div key={k}>
+                <dt>{k}</dt>
+                <dd>{v}</dd>
+              </div>
+            ))}
+          </dl>
+          <p>
+            More bits mean more uncertainty. Path probability multiplies the
+            chances of the chosen tokens. A guided path shows the odds without
+            your intervention.
+          </p>
+        </div>
+        <div>
+          <b>Context before this step</b>
+          <div className="pieces">
+            {context.map((t, k) => (
+              <code key={k}>{label(t)}</code>
+            ))}
+          </div>
+          <p>
+            Each block is one token. A dot marks a space. In answer mode, extra
+            tokens mark the roles in the conversation.
+          </p>
+          <b>Email guard · {options.guard ? "Passed" : "Off"}</b>
+          <p>
+            This local rule checks the prompt for email-like text. It cannot
+            detect every privacy or safety issue.
+          </p>
+        </div>
+      </div>
+    </details>
   );
 }

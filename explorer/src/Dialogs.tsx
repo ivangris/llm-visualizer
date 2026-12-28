@@ -189,7 +189,7 @@ export function Learn({
     [
       Cpu,
       "Repeat and compare",
-      "Compare runs two models on the same prompt. Try TinyStories for stories or SmolLM2 for questions. After the first split, the models see different text. A likely next token can still be part of a false answer.",
+      "In Compare, choose Models to try two models on the same prompt. Choose Paths to see one model take two routes. Pick a word on either side and step forward to track its share of attention.",
     ],
     [
       ShieldCheck,

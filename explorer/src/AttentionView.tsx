@@ -4,6 +4,11 @@ import type { Trace } from "./engine";
 import { word, pct } from "./utils";
 
 type Props = {
+  linked?: {
+    position: number;
+    pick: (pos: number) => void;
+    hover: (pos: number | null) => void;
+  };
   trace: Trace;
   i: number;
   name: string;
@@ -12,25 +17,37 @@ type Props = {
   inspect: (i: number, j: number) => void;
 };
 
-export function Attention({ trace, i, name, choice, inspect, active }: Props) {
+export function Attention({
+  trace,
+  i,
+  name,
+  choice,
+  inspect,
+  active,
+  linked,
+}: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [capacity, resize] = useState(9);
+  const tokenWidth = linked ? 54 : 60;
   useEffect(() => {
     const observer = new ResizeObserver(([e]) =>
       resize(
-        Math.max(4, Math.min(14, Math.floor((e.contentRect.width - 38) / 60))),
+        Math.max(
+          4,
+          Math.min(14, Math.floor((e.contentRect.width - 38) / tokenWidth)),
+        ),
       ),
     );
     observer.observe(ref.current!);
     return () => observer.disconnect();
-  }, []);
+  }, [tokenWidth]);
   const s = trace.steps[i];
   return (
     <div ref={ref} className="mapFrame">
       {s ? (
         <MapStep
           key={i + "-" + s.text + "-" + capacity + "-" + trace.input.join("")}
-          {...{ trace, i, name, choice, inspect, active, capacity }}
+          {...{ trace, i, name, choice, inspect, active, capacity, linked }}
         />
       ) : (
         <section className="card attention emptyPanel">
@@ -48,6 +65,7 @@ function MapStep({
   inspect,
   active,
   capacity,
+  linked,
 }: Props & { capacity: number }) {
   const step = trace.steps[i],
     weights = step.attention;
@@ -62,11 +80,18 @@ function MapStep({
     tokens.length / Math.ceil(tokens.length / capacity),
   );
   const [page, turn] = useState(Math.floor(strongest / perPage));
-  const pos = hover ?? locked;
-  const start = page * perPage,
+  const pos = linked
+    ? Math.min(linked.position, tokens.length - 1)
+    : (hover ?? locked);
+  const visiblePage = linked ? Math.floor(pos / perPage) : page;
+  const start = visiblePage * perPage,
     shown = tokens.slice(start, start + perPage);
   const peak = weights[strongest];
   function go(p: number) {
+    if (linked) {
+      linked.pick(p * perPage);
+      return;
+    }
     const subset = weights.slice(p * perPage, (p + 1) * perPage);
     turn(p);
     pin(p * perPage + subset.indexOf(Math.max(...subset)));
@@ -89,8 +114,8 @@ function MapStep({
             <button
               className="icon"
               aria-label="Earlier context"
-              disabled={!page}
-              onClick={() => go(page - 1)}
+              disabled={!visiblePage}
+              onClick={() => go(visiblePage - 1)}
             >
               <ChevronLeft />
             </button>
@@ -99,7 +124,7 @@ function MapStep({
               className="icon"
               aria-label="Later context"
               disabled={start + shown.length >= tokens.length}
-              onClick={() => go(page + 1)}
+              onClick={() => go(visiblePage + 1)}
             >
               <ChevronRight />
             </button>
@@ -121,9 +146,21 @@ function MapStep({
                   backgroundColor:
                     "rgba(127, 84, 249, " + (0.1 + 0.62 * strength) + ")",
                 }}
-                onPointerEnter={() => highlight(j)}
-                onPointerLeave={() => highlight(null)}
+                onPointerEnter={(e) => {
+                  if (e.pointerType === "mouse") {
+                    if (linked) linked.hover(j);
+                    else highlight(j);
+                  }
+                }}
+                onPointerLeave={() => {
+                  if (linked) linked.hover(null);
+                  else highlight(null);
+                }}
                 onClick={() => {
+                  if (linked) {
+                    linked.pick(j);
+                    return;
+                  }
                   pin(j);
                   inspect(i, choice);
                 }}
@@ -144,6 +181,7 @@ function MapStep({
                 key={j}
                 d={"M" + x + " 0 C" + x + " 65 300 47 300 110"}
                 stroke={hot ? "#72e9d2" : "#ac8bff"}
+                className={linked && hot ? "linkedRibbon" : undefined}
                 fill="none"
                 strokeWidth={hot ? 3 : 1 + strength * 4}
                 strokeOpacity={hot ? 1 : 0.16 + strength * 0.68}
@@ -170,14 +208,28 @@ function MapStep({
           );
         })}
       </div>
-      <p className="observe">
-        <b>“{word(tokens[pos])}”</b> received <b>{pct(weights[pos])}</b> of the
-        attention at this step.
-      </p>
-      <p className="measure">
-        Brighter words received more attention. This averages the final layer’s
-        attention patterns. It doesn’t prove why a word was chosen.
-      </p>
+      {linked ? (
+        <div className="linkedShare">
+          <span>
+            Attention to <b>“{word(tokens[pos])}”</b>
+          </span>
+          <strong>{pct(weights[pos])}</strong>
+          <span className="weight">
+            <span style={{ width: 100 * weights[pos] + "%" }} />
+          </span>
+        </div>
+      ) : (
+        <>
+          <p className="observe">
+            <b>“{word(tokens[pos])}”</b> received <b>{pct(weights[pos])}</b> of
+            the attention at this step.
+          </p>
+          <p className="measure">
+            Brighter words received more attention. This averages the final
+            layer’s attention patterns. It doesn’t prove why a word was chosen.
+          </p>
+        </>
+      )}
     </section>
   );
 }
