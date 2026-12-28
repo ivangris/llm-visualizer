@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.cache/
+.env*
+*.log
+.playwright-cli/
+.output/
+output/
+screens/
+.DS_Store
