@@ -1,0 +1,369 @@
+.viewRow,
+.views,
+.heatLabel,
+.attention header,
+.heatWords,
+.predictions,
+.branchBar,
+.scale {
+  display: flex;
+  align-items: center;
+}
+.viewRow {
+  justify-content: space-between;
+  margin-bottom: 12px;
+  gap: 6px;
+}
+.views {
+  border: 1px solid #343444;
+  background: #161621;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 11px;
+}
+.views button,
+.undo {
+  border-radius: 8px;
+  padding: 7px 13px;
+  font-size: 0.88rem;
+  gap: 7px;
+}
+.views svg,
+.undo svg,
+.branchBar svg {
+  width: 16px;
+  height: 16px;
+}
+.views [aria-pressed="true"] {
+  background: #302544;
+  color: #d2baff;
+  box-shadow: inset 0 0 0 1px #563e76;
+}
+.tip,
+.oldAnswer {
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+.undo {
+  color: var(--soft);
+  border: 1px solid #494058;
+}
+.branchBar {
+  gap: 10px;
+  border-radius: 12px;
+  border: 1px solid #655089;
+  background: #272136;
+  margin-top: 10px;
+  padding: 9px 13px;
+  color: #ddd1f3;
+  font-size: 0.9rem;
+}
+.branchBar span {
+  overflow-wrap: anywhere;
+}
+.branchBar b {
+  color: #f5efff;
+}
+.branchBar .primary,
+.insight .continue {
+  height: auto;
+  min-height: 34px;
+  font-size: 0.85rem;
+  padding: 7px 12px;
+  white-space: nowrap;
+  margin-left: auto;
+}
+.oldAnswer {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.oldAnswer span {
+  color: var(--soft);
+  margin-right: 8px;
+}
+.node,
+.links path {
+  transition:
+    opacity 0.27s,
+    border-color 0.2s;
+}
+.node.faded,
+.links path.faded {
+  opacity: 0.26;
+}
+.node.faded:hover,
+.node.faded:focus-visible {
+  opacity: 1;
+}
+.node.active:not(.chosen) {
+  background: #253e41;
+  border-color: #66e4cd;
+  box-shadow: 0 0 25px #51eac140;
+}
+.links .proposed {
+  stroke: #6be4cd;
+  stroke-width: 3;
+}
+.insight.odds {
+  display: block;
+}
+.odds b,
+.odds summary {
+  color: var(--soft);
+}
+.odds summary {
+  font-size: 0.86rem;
+  cursor: pointer;
+  margin-top: 9px;
+}
+.lottery {
+  background: #464056;
+  border-radius: 5px;
+  height: 12px;
+  position: relative;
+  margin: 16px 0 7px;
+}
+.lottery span {
+  position: absolute;
+  height: 100%;
+  background: #877f9f;
+  border-radius: 3px;
+}
+.lottery .picked {
+  background: linear-gradient(90deg, #9165ed, #be9bff);
+  min-width: 1px;
+}
+.lottery i {
+  position: absolute;
+  top: -5px;
+  height: 22px;
+  width: 3px;
+  background: #fff;
+  box-shadow: 0 1px 6px #120b28;
+  border-radius: 3px;
+  transform: translateX(-50%);
+}
+.scale {
+  justify-content: space-between;
+  margin-bottom: 7px;
+  color: #c0bcd1;
+  font-size: 0.78rem;
+}
+.scale b {
+  font-weight: 600;
+  color: #ece7ff;
+}
+.attention {
+  background:
+    radial-gradient(ellipse at 50% 25%, #25203a, transparent 65%), #14141f;
+  padding: 19px 22px;
+  min-width: 0;
+  container-type: inline-size;
+}
+.attention.reading {
+  border-color: #4a4268;
+}
+.mapFrame {
+  min-width: 0;
+}
+.mapFrame .attention {
+  height: 100%;
+}
+.attention header {
+  font: 600 1rem var(--heading);
+  gap: 8px;
+}
+.attention header svg {
+  color: var(--soft);
+}
+.heatLabel {
+  min-height: 34px;
+  color: #c1bdce;
+  font-size: 0.85rem;
+  gap: 5px;
+  margin: 12px 0 4px;
+}
+.heatWords {
+  gap: 5px;
+  min-height: 42px;
+}
+.heatWords button {
+  flex: 1;
+  min-width: 0;
+  display: block;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+  color: white;
+  border: 1px solid #9881c237;
+  height: 42px;
+  font-size: clamp(0.82rem, 2cqw, 1.1rem);
+  padding: 2px;
+  border-radius: 9px;
+}
+.heatWords button[aria-pressed="true"] {
+  border-color: #73e7d9;
+  color: #bcfff7;
+  background-image: linear-gradient(#11393896, #15433fa8);
+  box-shadow: 0 0 15px #77e4de25;
+}
+.ribbons svg {
+  width: 100%;
+  height: clamp(82px, 13cqw, 130px);
+  display: block;
+  overflow: visible;
+}
+.ribbons path {
+  transition:
+    stroke 0.2s,
+    stroke-opacity 0.25s;
+}
+.predictLabel {
+  margin: auto;
+  width: fit-content;
+  position: relative;
+  border-radius: 99px;
+  background: #2b2441;
+  border: 1px solid #53437b;
+  padding: 5px 14px;
+  font-size: 0.82rem;
+  color: #d6c5fe;
+}
+.predictions {
+  justify-content: center;
+  gap: 8px;
+  margin: 12px auto 23px;
+  max-width: 520px;
+}
+.predictions button {
+  min-width: 0;
+  flex: 1;
+  background: #242534;
+  border: 1px solid #414254;
+  color: #dddae7;
+  border-radius: 10px;
+  padding: 10px;
+  font-size: 0.94rem;
+}
+.predictions button[aria-pressed="true"] {
+  background: #43286f;
+  border-color: #bc93ff;
+  color: #fff;
+}
+.predictions b {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.predictions small {
+  color: #cdc4e7;
+}
+.observe {
+  font-size: 1rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.observe b {
+  color: #8deddd;
+}
+.measure {
+  font-size: 0.87rem;
+  color: #b2afc3;
+  line-height: 1.5;
+  margin-top: 6px;
+}
+@container (max-width:550px) {
+  .heatWords {
+    gap: 2px;
+  }
+  .heatWords button {
+    font-size: 0.79rem;
+    border-radius: 6px;
+  }
+  .predictions button {
+    flex-direction: column;
+    padding: 6px;
+    gap: 3px;
+  }
+  .predictions b {
+    max-width: 100%;
+  }
+}
+@media (max-width: 1050px) {
+  .tip {
+    display: none;
+  }
+  .pairs .model {
+    padding: 0 7px;
+  }
+}
+@media (max-width: 690px) {
+  .pairs {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 42px minmax(0, 1fr);
+  }
+  .pairs .model {
+    grid-column: 1/3;
+    grid-row: 1;
+  }
+  .pairs .model:nth-child(2) {
+    grid-column: 3;
+  }
+  .pairs .adjust {
+    grid-row: 2;
+    grid-column: 1;
+  }
+  .pairs .primary {
+    grid-row: 2;
+    grid-column: 2/-1;
+  }
+  .attention {
+    padding: 12px;
+  }
+  .viewRow {
+    flex-wrap: wrap;
+  }
+  .views button,
+  .undo {
+    font-size: 0.8rem;
+    gap: 5px;
+    padding: 7px;
+  }
+  .branchBar {
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 8px;
+  }
+  .branchBar > span {
+    width: 88%;
+  }
+  .branchBar > .primary {
+    margin-left: 0;
+    flex: 1;
+  }
+  .treeHead strong {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+@media (max-width: 430px) {
+  .viewRow svg,
+  .pairs .model svg:first-child {
+    display: none;
+  }
+  .pairs .model {
+    font-size: 0.77rem;
+  }
+  .heatWords button {
+    font-size: 0.75rem;
+  }
+  .treeHead .layout span {
+    display: none;
+  }
+  .treeHead .layout svg:first-child {
+    display: inline;
+  }
+}

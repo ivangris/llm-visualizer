@@ -194,10 +194,24 @@ export function Tree({
     )
       move(follow(focus + 1, zoom));
   }, [w, h, layout, focusOn, count, focus, branches]);
+  const preview = inspected >= 0 && selected > 0;
+  const faded = (i: number, j: number) =>
+    preview
+      ? i > inspected ||
+        (i === inspected && selected !== j) ||
+        (i < inspected && j !== 0)
+      : !!steps[i].guided && j !== 0;
   const points = steps.flatMap((step, i) =>
-    step.choices
-      .slice(0, branches)
-      .map((c, j) => ({ i, j, c, ...location(i + 1, j, layout) })),
+    step.choices.slice(0, branches).map((_, slot) => {
+      const j =
+        preview &&
+        inspected === i &&
+        selected >= branches &&
+        slot === branches - 1
+          ? selected
+          : slot;
+      return { i, j, c: step.choices[j], ...location(i + 1, slot, layout) };
+    }),
   );
   function fit() {
     const xs = [0, ...points.map((n) => n.x)],
@@ -320,7 +334,13 @@ export function Tree({
             {points.map((n) => (
               <path
                 key={n.i + "-" + n.j}
-                className={n.j ? "alternative" : "taken"}
+                className={
+                  (n.j ? "alternative" : "taken") +
+                  (faded(n.i, n.j) ? " faded" : "") +
+                  (preview && inspected === n.i && selected === n.j
+                    ? " proposed"
+                    : "")
+                }
                 d={curve(location(n.i, 0, layout), n, layout)}
               />
             ))}
@@ -342,6 +362,7 @@ export function Tree({
               }}
               className={
                 "node" +
+                (faded(i, j) ? " faded" : "") +
                 (!j ? " chosen" : "") +
                 (inspected === i && selected === j ? " active" : "") +
                 (layout === "Horizontal" ? " ports" : "")

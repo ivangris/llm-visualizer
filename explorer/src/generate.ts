@@ -1,10 +1,6 @@
-import {
-  AutoModelForCausalLM,
-  AutoTokenizer,
-  LogitsProcessor,
-  LogitsProcessorList,
-  type Tensor,
-} from "@huggingface/transformers";
+import { AutoTokenizer } from "@huggingface/transformers";
+import type * as Web from "onnxruntime-web/wasm";
+import { exposeAttention, readAttention } from "./attention.ts";
 import {
   models,
   randomSequence,
@@ -17,22 +13,14 @@ import {
 
 export async function loadModel(
   index: number,
-  progress: (value: number) => void,
+  ort: Pick<typeof Web, "Tensor" | "InferenceSession">,
+  weights: Uint8Array,
 ) {
-  const { repo, revision } = models[index];
+  const { repo, revision, attention, chat, eos } = models[index];
   const tokenizer = await AutoTokenizer.from_pretrained(repo, { revision });
-  const model = await AutoModelForCausalLM.from_pretrained(repo, {
-    revision,
-    dtype: "q8",
-    device:
-      typeof window === "undefined" && typeof self === "undefined"
-        ? "cpu"
-        : "wasm",
-    progress_callback: (event) => {
-      if (event.status === "progress" && event.file.endsWith(".onnx"))
-        progress(event.progress);
-    },
-  });
+  const session = await ort.InferenceSession.create(
+    exposeAttention(weights, attention),
+  );
   const decode = (ids: number[]) =>
     tokenizer.decode(ids, {
       skip_special_tokens: true,
@@ -40,6 +28,8 @@ export async function loadModel(
     });
   const token = (id: number) =>
     decode([id]) || tokenizer.decode([id]) || "[special]";
+  const idsTensor = (ids: number[]) =>
+    new ort.Tensor("int64", BigInt64Array.from(ids, BigInt), [1, ids.length]);
   async function generate(
     prompt: string,
     options: Options,
@@ -50,6 +40,8 @@ export async function loadModel(
   ) {
     const warning = checkInput(prompt, options.guard);
     if (warning) throw Error(warning);
+    if (options.mode === "chat" && !chat)
+      throw Error("This model continues stories only.");
     const encoded =
       options.mode === "chat"
         ? String(
@@ -59,53 +51,60 @@ export async function loadModel(
             }),
           )
         : prompt;
-    const input = tokenizer(encoded, { add_special_tokens: false });
-    const ids = Array.from(input.input_ids.data, Number);
+    let input = Array.from(
+      tokenizer(encoded, { add_special_tokens: false }).input_ids.data,
+      Number,
+    );
     const trace: Trace = {
-      input: ids.map(token),
+      input: input.map(token),
       steps: [],
       stop: "Token limit",
     };
     onInput(trace.input);
-    const rng = randomSequence(seed);
-    const path: number[] = [];
-    const processors = new LogitsProcessorList();
-    class Inspect extends LogitsProcessor {
-      _call(_context: bigint[][], matrix: Tensor) {
-        const logits = matrix.data as Float32Array;
-        const forcedId = forced[path.length];
-        const dist = distribution(logits, options, rng(), token, forcedId);
-        const pick = dist.choices[0];
-        if (pick.id === tokenizer.eos_token_id) {
-          trace.stop = "End of answer";
-        } else {
-          path.push(pick.id);
-          const step = {
-            ...dist,
-            text: decode(path),
-            guided: forcedId !== undefined,
-          };
-          trace.steps.push(step);
-          emit(step);
-        }
-        // Use this exact draw for the next forward pass, keeping the model's KV cache.
-        logits.fill(-Infinity);
-        logits[pick.id] = 0;
-        return matrix;
-      }
+    const rng = randomSequence(seed),
+      path: number[] = [];
+    const past: Record<string, Web.Tensor> = {};
+    for (const v of session.inputMetadata) {
+      if (!v.name.startsWith("past_key_values.") || !v.isTensor) continue;
+      past[v.name] = new ort.Tensor("float32", new Float32Array(0), [
+        1,
+        Number(v.shape[1]),
+        0,
+        Number(v.shape[3]),
+      ]);
     }
-    processors.push(new Inspect());
-    await model.generate({
-      ...input,
-      do_sample: false,
-      temperature: 1,
-      top_p: 1,
-      top_k: 0,
-      repetition_penalty: 1,
-      max_new_tokens: options.depth,
-      logits_processor: processors,
-    });
+    // Feed each chosen ID exactly once, carrying the keys and values forward.
+    for (let i = 0; i < options.depth; i++) {
+      const count = trace.input.length + i;
+      const result = await session.run({
+        ...past,
+        input_ids: idsTensor(input),
+        attention_mask: idsTensor(Array(count).fill(1)),
+        position_ids: idsTensor(input.map((_, j) => count - input.length + j)),
+      });
+      const scores = result.logits;
+      const logits = (scores.data as Float32Array).subarray(-scores.dims[2]);
+      const dist = distribution(logits, options, rng(), token, forced[i]);
+      const pick = dist.choices[0];
+      if (pick.id === eos) {
+        trace.stop = "End of answer";
+        break;
+      }
+      const a = result[attention];
+      path.push(pick.id);
+      const step = {
+        ...dist,
+        attention: readAttention(a.data as Float32Array, a.dims, count),
+        text: decode(path),
+        guided: i < forced.length,
+      };
+      trace.steps.push(step);
+      emit(step);
+      input = [pick.id];
+      for (const key in past)
+        past[key] = result[key.replace("past_key_values.", "present.")];
+    }
     return trace;
   }
-  return { generate, dispose: () => model.dispose() };
+  return { generate, dispose: () => session.release() };
 }

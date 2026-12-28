@@ -4,12 +4,36 @@ export const models = [
     repo: "onnx-community/SmolLM2-135M-Instruct-ONNX",
     revision: "b8a5c0f183b78c55955a5364f610c36668b5e681",
     size: 136,
+    attention: "/model/layers.29/self_attn/Softmax_output_0",
+    chat: true,
+    eos: 2,
   },
   {
     name: "SmolLM2 360M",
     repo: "onnx-community/SmolLM2-360M-Instruct-ONNX",
     revision: "fe7c7db4c8921c9e3fa1c65cfd296fb3b1b1a8f9",
     size: 363,
+    attention: "/model/layers.31/self_attn/Softmax_output_0",
+    chat: true,
+    eos: 2,
+  },
+  {
+    name: "TinyStories 3M",
+    repo: "onnx-community/TinyStories-3M-ONNX",
+    revision: "b8a0cb31c28e16808f6c5aaf0b02e2a046681528",
+    size: 17,
+    attention: "/transformer/h.7/attn/attention/Cast_2_output_0",
+    chat: false,
+    eos: 50256,
+  },
+  {
+    name: "TinyStories 33M",
+    repo: "onnx-community/TinyStories-Instruct-33M-ONNX",
+    revision: "02162995cfc01a050693c1dab1aa80d83d65b44d",
+    size: 77.3,
+    attention: "/transformer/h.3/attn/attention/Cast_2_output_0",
+    chat: false,
+    eos: 50256,
   },
 ];
 export type Options = {
@@ -37,6 +61,9 @@ export type Candidate = {
   rank: number;
 };
 export type Step = {
+  attention: number[];
+  draw: number;
+  start: number;
   guided?: boolean;
   choices: Candidate[];
   entropy: number;
@@ -119,5 +146,6 @@ export function distribution(
     score: logits[ranked[i]],
     rank: i + 1,
   }));
-  return { choices, entropy, eligible: n, vocab: logits.length };
+  const start = scaled.slice(0, chosen).reduce((a, b) => a + b, 0) / sum;
+  return { choices, draw, start, entropy, eligible: n, vocab: logits.length };
 }

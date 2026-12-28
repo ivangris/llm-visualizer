@@ -54,10 +54,12 @@ export function Dialog({
 }
 export function Settings({
   value,
+  storyOnly,
   save,
   close,
 }: {
   value: Options;
+  storyOnly: boolean;
   save: (v: Options) => void;
   close: () => void;
 }) {
@@ -106,6 +108,7 @@ export function Settings({
         {(["continue", "chat"] as const).map((x) => (
           <button
             key={x}
+            disabled={storyOnly && x === "chat"}
             aria-pressed={form.mode === x}
             onClick={() => set({ ...form, mode: x })}
           >
@@ -113,6 +116,9 @@ export function Settings({
           </button>
         ))}
       </div>
+      {storyOnly && (
+        <p>TinyStories continues text. Select SmolLM2 for questions.</p>
+      )}
       {ranges.map(([key, name, min, max, step, help]) => (
         <label className="range" key={key}>
           <b>
@@ -173,17 +179,17 @@ export function Learn({
     [
       Layers,
       "Use the context",
-      "The model turns each token into numbers. Layers use attention to combine information from earlier tokens. The result helps it predict what might come next. The tree shows the predictions at the output of those layers.",
+      "Open Attention to see which earlier pieces of text received more attention. Pick a word to see its share, then step forward. Attention changes as the sentence grows. It is one part of the prediction.",
     ],
     [
       GitFork,
       "Choose a branch",
-      "The model gives every possible next token a score. These become probabilities. Sampling draws one token using those odds. Purple follows that choice. Click a gray branch to explore another ending.",
+      "Picture a raffle. More likely tokens get more tickets, but any ticket can win. The white marker shows the actual draw. Try the comma example, select the period, then play its branch. Undo branch brings you back.",
     ],
     [
       Cpu,
       "Repeat and compare",
-      "Each chosen token joins the context. Compare runs two sizes of the same model on your device. Once their answers split, they see different contexts. A high probability means the text fits the pattern. The answer can still be false.",
+      "Compare runs two models on the same prompt. Try TinyStories for stories or SmolLM2 for questions. After the first split, the models see different text. A likely next token can still be part of a false answer.",
     ],
     [
       ShieldCheck,

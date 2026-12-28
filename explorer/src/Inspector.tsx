@@ -19,32 +19,86 @@ type Props = {
   options: Options;
   fork: () => void;
   busy: boolean;
+  blocked: boolean;
+  recorded: boolean;
 };
-function lesson(s: Step) {
+function Draw({ s }: { s: Step }) {
   const pick = s.choices[0],
-    top = s.choices[1];
-  if (s.guided)
-    return "You fixed this part of the path. The percentage shows the chance of drawing this token if you had let the model choose.";
-  if (pick.rank !== 1)
+    top = s.choices.find((t) => t.rank === 1)!;
+  const name = (token: string) =>
+    ({
+      ".": "period",
+      ",": "comma",
+      "!": "exclamation mark",
+      "?": "question mark",
+    })[token.trim()] ?? "“" + word(token) + "”";
+  if (s.guided || s.eligible === 1)
     return (
-      "The model favored “" +
-      word(top.token) +
-      "”, but sampling picked “" +
-      word(pick.token) +
-      "”. Less likely choices give the story variety."
+      <div className="insight">
+        <Lightbulb size={18} />
+        <p>
+          {s.guided
+            ? "You chose this path. The percentages show the odds without your choice."
+            : "Only one choice remained, so this token was guaranteed."}
+        </p>
+      </div>
     );
-  if (pick.chance > 0.8)
-    return (
-      "“" +
-      word(pick.token) +
-      "” was a strong favorite. A high probability tells you what fits the text, even when the text is factually wrong."
-    );
-  if (pick.chance - top.chance < 0.065)
-    return "It was a close call. A new run could easily take another branch and change the rest of the sentence.";
+  const end = s.start + pick.chance;
+  const at = (x: number) => (100 * x).toFixed(1);
   return (
-    "“" +
-    word(pick.token) +
-    "” was the most likely next token. It now becomes part of the context for the next prediction."
+    <div className="insight odds">
+      <p>
+        <b>Why this token?</b> A random draw picks a spot from 0 to 100. More
+        likely tokens get more space.
+      </p>
+      <div className="lottery">
+        {pick.rank !== 1 && (
+          <span
+            className="favorite"
+            style={{ width: 100 * top.chance + "%" }}
+          />
+        )}
+        <span
+          className="picked"
+          style={{ left: 100 * s.start + "%", width: 100 * pick.chance + "%" }}
+        />
+        <i style={{ left: 100 * s.draw + "%" }} />
+      </div>
+      <div className="scale">
+        <span>0</span>
+        <b>Draw: {at(s.draw)}</b>
+        <span>100</span>
+      </div>
+      <p>
+        {pick.rank !== 1 && (
+          <>
+            The {name(top.token)} was the favorite ({pct(top.chance)}).{" "}
+          </>
+        )}
+        {pick.chance < 0.002
+          ? "The draw landed in a tiny slice for " +
+            name(pick.token) +
+            " (" +
+            pct(pick.chance) +
+            ")."
+          : "The draw landed in the " +
+            name(pick.token) +
+            " slice, from " +
+            at(s.start) +
+            " to " +
+            at(end) +
+            "."}
+      </p>
+      {pick.rank !== 1 && (
+        <details>
+          <summary>Always pick the favorite?</summary>
+          <p>
+            Set Top-k to 1 in settings, then generate. Replaying keeps the
+            original draw.
+          </p>
+        </details>
+      )}
+    </div>
   );
 }
 export function Inspector({
@@ -57,6 +111,8 @@ export function Inspector({
   options,
   fork,
   busy,
+  blocked,
+  recorded,
 }: Props) {
   const [all, more] = useState(false);
   const [details, show] = useState(false);
@@ -139,10 +195,7 @@ export function Inspector({
             <ChevronDown size={14} className={all ? "flip" : ""} />
           </button>
           {selected === 0 ? (
-            <div className="insight">
-              <Lightbulb size={18} />
-              <p>{lesson(s)}</p>
-            </div>
+            <Draw s={s} />
           ) : (
             <div className="insight">
               <GitFork size={18} />
@@ -155,11 +208,11 @@ export function Inspector({
                   <b>{c.token}</b>
                 </p>
                 <button
-                  disabled={busy || c.chance === 0 || c.id === 2}
-                  className="more"
+                  disabled={busy || blocked}
+                  className="primary continue"
                   onClick={fork}
                 >
-                  Continue from here
+                  {recorded ? "Play this branch" : "Continue from here"}
                 </button>
               </div>
             </div>

@@ -24,11 +24,18 @@ import {
   Radio,
   Layers,
   Dices,
+  Undo2,
+  GitFork,
+  Eye,
+  ListTree,
 } from "lucide-react";
 import "@fontsource-variable/dm-sans";
 import "@fontsource-variable/space-grotesk";
 import "./style.css";
 import recordings from "./examples.json";
+import branches from "./branches.json";
+import { Attention } from "./AttentionView";
+import "./explore.css";
 import {
   checkInput,
   models,
@@ -36,7 +43,7 @@ import {
   type Trace,
   type Options,
 } from "./engine.ts";
-import { empty, type Layout } from "./utils.ts";
+import { empty, word, type Layout } from "./utils.ts";
 import { Tree } from "./Tree";
 import { Inspector } from "./Inspector";
 import { Learn, Settings, Confirm } from "./Dialogs";
@@ -44,10 +51,26 @@ import { Learn, Settings, Confirm } from "./Dialogs";
 const examples = recordings as Example[];
 const initial = examples[0];
 const speeds = [0.25, 0.5, 1, 1.5, 2, 3];
+const blankRuns = () => models.map(() => empty());
+function recorded(ex: Example) {
+  return models.map((_, k) => ex.pair[k] ?? empty());
+}
+type Snapshot = {
+  runs: Trace[];
+  actual: { prompt: string; options: Options; replay: boolean };
+  time: number;
+  focus: { index: number; i: number; j: number };
+  compare: boolean;
+  index: number;
+  other: number;
+};
 function App() {
   const [compare, dual] = useState(false);
   const [index, model] = useState(0);
-  const [runs, setRuns] = useState(initial.pair);
+  const [other, second] = useState(1);
+  const [runs, setRuns] = useState<Trace[]>(() => recorded(initial));
+  const [history, remember] = useState<Snapshot[]>([]);
+  const [attention, lens] = useState(false);
   const [prompt, write] = useState(initial.prompt);
   const [options, configure] = useState(initial.options);
   const [actual, session] = useState({
@@ -70,7 +93,7 @@ function App() {
   const [compact, small] = useState(innerWidth < 900);
   const jobs = useRef<Worker[]>([]);
   const accepted = useRef(new Set<number>());
-  const ids = compare ? [index, 1 - index] : [index];
+  const ids = compare ? [index, other] : [index];
   const max = Math.max(...ids.map((k) => runs[k].steps.length));
   const changed =
     prompt !== actual.prompt ||
@@ -78,11 +101,11 @@ function App() {
   const trace = runs[focus.index];
   const selected = trace.steps[focus.i];
   const divergence = compare
-    ? runs[0].steps.findIndex(
+    ? runs[index].steps.findIndex(
         (s, i) =>
           i < time &&
-          runs[1].steps[i] &&
-          s.choices[0].id !== runs[1].steps[i].choices[0].id,
+          runs[other].steps[i] &&
+          s.text !== runs[other].steps[i].text,
       )
     : -1;
   function clearWorkers() {
@@ -111,14 +134,14 @@ function App() {
   }
   function scrub(t: number) {
     play(false);
-    cursor(Math.max(0, Math.min(t, max)));
+    cursor(Math.max(0, Math.min(t, max)), focus.index);
   }
   function toggle() {
     if (playing) {
       play(false);
       return;
     }
-    if (time >= max && !busy) cursor(0);
+    if (time >= max && !busy) cursor(0, focus.index);
     play(true);
   }
   useEffect(() => {
@@ -127,9 +150,9 @@ function App() {
       if (!busy) play(false);
       return;
     }
-    const timer = setTimeout(() => cursor(time + 1), 1100 / speed);
+    const timer = setTimeout(() => cursor(time + 1, focus.index), 1100 / speed);
     return () => clearTimeout(timer);
-  }, [playing, time, speed, max === time, busy]);
+  }, [playing, time, speed, max === time, busy, focus.index]);
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (
@@ -147,53 +170,119 @@ function App() {
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   });
-  function replay(ex: Example, k = index) {
+  function replay(ex: Example, comma = false) {
     stop();
     warn("");
     force([]);
     write(ex.prompt);
     configure(ex.options);
     session({ prompt: ex.prompt, options: ex.options, replay: true });
-    setRuns(ex.pair);
+    const k = comma ? 1 : ex.pair[index] ? index : 0;
+    const data = recorded(ex);
+    setRuns(data);
     model(k);
-    cursor(4, k, ex.pair);
+    second(other !== k && ex.pair[other] ? other : k === 0 ? 1 : 0);
+    if (comma) {
+      dual(false);
+      lens(false);
+      follow(true);
+    }
+    remember([]);
+    cursor(comma ? 15 : 4, k, data);
   }
   function switchView(next: boolean) {
     if (next === compare) return;
     play(false);
     dual(next);
-    if (next && !runs[1 - index].steps.length && !actual.replay) {
+    if (next && (!runs[other].steps.length || changed)) {
       dual(false);
       requestRun([], true);
     } else cursor(Math.min(time, next ? max : runs[index].steps.length));
   }
-  const [pendingCompare, pending] = useState(false);
+  const [pendingOther, pending] = useState<number | null>(null);
   const [pendingModel, want] = useState(0);
-  function requestRun(prefix: number[] = [], both = compare, target = index) {
+  function requestRun(
+    prefix: number[] = [],
+    both = compare,
+    target = index,
+    partner = other,
+  ) {
     const msg = checkInput(prompt, options.guard);
     warn(msg);
     play(false);
     if (msg) return;
     force(prefix);
-    pending(both);
+    pending(both ? partner : null);
     want(target);
-    const required = both ? [0, 1] : [target];
+    const required = both ? [target, partner] : [target];
     if (required.every((k) => accepted.current.has(k)))
-      run(prefix, both, target);
+      run(prefix, both, target, partner);
     else open("download");
   }
-  function run(prefix: number[], both: boolean, target: number) {
+  function snapshot(): Snapshot {
+    return { runs, actual, time, focus, compare, index, other };
+  }
+  function restore(prior: Snapshot) {
+    setRuns(prior.runs);
+    session(prior.actual);
+    seek(prior.time);
+    select(prior.focus);
+    dual(prior.compare);
+    model(prior.index);
+    second(prior.other);
+  }
+  function undo() {
+    const prior = history.at(-1);
+    if (!prior) return;
+    stop();
+    warn("");
+    restore(prior);
+    select({ ...prior.focus, j: 0 });
+    write(prior.actual.prompt);
+    configure(prior.actual.options);
+    remember(history.slice(0, -1));
+  }
+  function chooseModel(slot: number, k: number) {
+    const left = slot === 0 ? k : index;
+    const right = slot === 1 ? k : other === k ? index : other;
+    play(false);
+    if (!runs[k].steps.length) {
+      requestRun([], compare, left, right);
+      return;
+    }
+    model(left);
+    second(right);
+    cursor(
+      Math.min(
+        time,
+        compare
+          ? Math.max(runs[left].steps.length, runs[right].steps.length)
+          : runs[left].steps.length,
+      ),
+      k,
+    );
+  }
+  function run(
+    prefix: number[],
+    both: boolean,
+    target: number,
+    partner: number,
+  ) {
     stop();
     warn("");
     open("");
     loading(true);
-    dual(both);
-    model(target);
-    const order = both ? [target, 1 - target] : [target];
-    const data = [empty(), empty()];
+    const order = both ? [target, partner] : [target];
+    const generationOptions = prefix.length
+      ? {
+          ...options,
+          depth: Math.max(options.depth, Math.min(64, prefix.length + 8)),
+        }
+      : options;
+    const data = blankRuns();
     const seed = crypto.getRandomValues(new Uint32Array(1))[0];
     let started = false;
-    const prior = { runs, actual, time, focus, compare, index };
+    const prior = snapshot();
     const publish = () =>
       setRuns(data.map((x) => ({ ...x, steps: x.steps.slice() })));
     function begin(k: number) {
@@ -207,9 +296,8 @@ function App() {
         if (!jobs.current.includes(w)) return;
         stop();
         if (!started) {
-          dual(prior.compare);
-          model(prior.index);
-        } else if (both && !data[1 - target].steps.length) {
+          restore(prior);
+        } else if (both && !data[partner].steps.length) {
           dual(false);
           model(target);
           cursor(1, target, data);
@@ -242,7 +330,12 @@ function App() {
             data[k].steps.length >= Math.max(1, prefix.length)
           ) {
             started = true;
-            session({ prompt, options, replay: false });
+            dual(both);
+            model(target);
+            second(partner === target ? (target === 0 ? 1 : 0) : partner);
+            remember(prefix.length ? [...history, prior] : []);
+            session({ prompt, options: generationOptions, replay: false });
+            configure(generationOptions);
             cursor(Math.max(1, prefix.length), target, data);
             play(!both);
           }
@@ -268,17 +361,19 @@ function App() {
           }
         }
       };
-      w.postMessage({ prompt, index: k, options, seed, forced: prefix });
+      w.postMessage({
+        prompt,
+        index: k,
+        options: generationOptions,
+        seed,
+        forced: prefix,
+      });
     }
     cancel.current = () => {
       stop();
-      if (!started || (both && !data[1 - target].steps.length)) {
-        setRuns(prior.runs);
-        session(prior.actual);
-        seek(prior.time);
-        select(prior.focus);
-        dual(prior.compare);
-        model(prior.index);
+      if (!started || (both && !data[partner].steps.length)) {
+        restore(prior);
+        remember(history);
       }
     };
     begin(target);
@@ -288,13 +383,50 @@ function App() {
     play(false);
     select({ index: k, i, j });
     if (compact)
-      document
-        .querySelector(".inspector")
-        ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      requestAnimationFrame(() =>
+        document
+          .querySelector(j ? ".branchBar" : ".inspector")
+          ?.scrollIntoView({ behavior: "smooth", block: "nearest" }),
+      );
   }
+  const path =
+    selected && focus.j
+      ? [
+          ...trace.steps.slice(0, focus.i).map((s) => s.choices[0].id),
+          selected.choices[focus.j].id,
+        ]
+      : [];
+  const recordedBranch =
+    actual.replay && path.length
+      ? branches.find(
+          (b) =>
+            b.index === focus.index &&
+            examples[b.n].prompt === actual.prompt &&
+            b.ids.length === path.length &&
+            b.ids.every((id, i) => id === path[i]),
+        )
+      : null;
+  const blocked =
+    busy ||
+    changed ||
+    !path.length ||
+    selected.choices[focus.j].chance === 0 ||
+    selected.choices[focus.j].id === models[focus.index].eos;
   function fork() {
-    const path = trace.steps.slice(0, focus.i).map((s) => s.choices[0].id);
-    requestRun([...path, selected.choices[focus.j].id], false, focus.index);
+    if (blocked) return;
+    if (!recordedBranch) {
+      requestRun(path, false, focus.index);
+      return;
+    }
+    const data: Trace[] = blankRuns();
+    data[focus.index] = recordedBranch.trace;
+    remember([...history, snapshot()]);
+    dual(false);
+    model(focus.index);
+    second(focus.index === index ? other : index);
+    setRuns(data);
+    cursor(path.length, focus.index, data);
+    play(true);
   }
   function show(which: string) {
     play(false);
@@ -304,7 +436,8 @@ function App() {
   const text = (k: number) =>
     runs[k].steps[Math.min(time, runs[k].steps.length) - 1]?.text || "";
   const limit = busy ? Math.max(max, options.depth) : max;
-  const factCheck = actual.replay && actual.options.mode === "chat";
+  const factCheck =
+    actual.replay && actual.options.mode === "chat" && !history.length;
   return (
     <>
       <header className="top">
@@ -368,11 +501,16 @@ function App() {
               disabled={busy}
               aria-label="Try an example"
               value=""
-              onChange={(e) => replay(examples[Number(e.target.value)])}
+              onChange={(e) =>
+                e.target.value === "comma"
+                  ? replay(examples[1], true)
+                  : replay(examples[Number(e.target.value)])
+              }
             >
               <option value="" disabled>
                 Recorded examples
               </option>
+              <option value="comma">Why did the comma win?</option>
               {examples.map((ex, i) => (
                 <option key={i} value={i}>
                   {ex.options.mode === "chat"
@@ -406,33 +544,36 @@ function App() {
               }
             />
           </label>
-          <div className="actions">
-            <label className="dropdown model">
-              <Box />
-              {compare ? "Both models" : models[index].name}
-              <ChevronDown size={15} />
-              <select
-                disabled={busy || compare}
-                aria-label="Model"
-                value={index}
-                onChange={(e) => {
-                  const next = Number(e.target.value);
-                  if (!runs[next].steps.length) {
-                    requestRun([], false, next);
-                    return;
-                  }
-                  play(false);
-                  model(next);
-                  cursor(Math.min(time, runs[next].steps.length), next);
-                }}
-              >
-                {models.map((m, k) => (
-                  <option key={k} value={k}>
-                    {m.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+          <div className={"actions" + (compare ? " pairs" : "")}>
+            {ids.map((id, slot) => (
+              <label key={slot} className="dropdown model">
+                <Box />
+                {models[id].name}
+                <ChevronDown size={15} />
+                <select
+                  disabled={busy}
+                  aria-label={slot ? "Second model" : "Model"}
+                  value={id}
+                  onChange={(e) => chooseModel(slot, +e.target.value)}
+                >
+                  {models.map((m, k) => (
+                    <option
+                      key={k}
+                      value={k}
+                      disabled={
+                        (compare && ids[1 - slot] === k) ||
+                        (!m.chat && options.mode === "chat")
+                      }
+                    >
+                      {m.name}
+                      {!m.chat && options.mode === "chat"
+                        ? " (stories only)"
+                        : ""}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ))}
             <button
               type="button"
               disabled={busy}
@@ -498,27 +639,97 @@ function App() {
         )}
         <div className={"workspace" + (compare ? " compare" : "")}>
           <div className="mainCol">
-            <div className="trees">
-              {ids.map((k) => (
-                <Tree
-                  key={k}
-                  steps={runs[k].steps.slice(0, time)}
-                  prompt={actual.prompt}
-                  title={compare ? models[k].name : "Token tree"}
-                  replay={actual.replay}
-                  layout={layout}
-                  setLayout={arrange}
-                  inspect={(i, j) => inspect(k, i, j)}
-                  focus={Math.min(time, runs[k].steps.length) - 1}
-                  inspected={focus.index === k ? focus.i : -1}
-                  selected={focus.j}
-                  compact={compare}
-                  focusOn={auto}
-                  onFocus={() => follow(!auto)}
-                  branches={compare ? 3 : 5}
-                />
-              ))}
+            <div className="viewRow">
+              <div className="views">
+                <button aria-pressed={!attention} onClick={() => lens(false)}>
+                  <ListTree />
+                  Token tree
+                </button>
+                <button aria-pressed={attention} onClick={() => lens(true)}>
+                  <Eye />
+                  Attention
+                </button>
+              </div>
+              {history.length > 0 ? (
+                <button className="undo" disabled={busy} onClick={undo}>
+                  <Undo2 />
+                  Undo branch
+                </button>
+              ) : (
+                <span className="tip">
+                  {attention
+                    ? "Select an earlier token to see its share."
+                    : "Choose a gray token to try another path."}
+                </span>
+              )}
             </div>
+            {attention ? (
+              <div className="trees">
+                {ids.map((k) => (
+                  <Attention
+                    key={k}
+                    trace={runs[k]}
+                    i={
+                      focus.index === k
+                        ? focus.i
+                        : Math.min(time, runs[k].steps.length) - 1
+                    }
+                    name={models[k].name}
+                    inspect={(i, j) => {
+                      play(false);
+                      select({ index: k, i, j });
+                    }}
+                    choice={focus.index === k ? focus.j : 0}
+                    active={focus.index === k}
+                  />
+                ))}
+              </div>
+            ) : (
+              <div className="trees">
+                {ids.map((k) => (
+                  <Tree
+                    key={k}
+                    steps={runs[k].steps.slice(0, time)}
+                    prompt={actual.prompt}
+                    title={models[k].name}
+                    replay={actual.replay}
+                    layout={layout}
+                    setLayout={arrange}
+                    inspect={(i, j) => inspect(k, i, j)}
+                    focus={Math.min(time, runs[k].steps.length) - 1}
+                    inspected={focus.index === k ? focus.i : -1}
+                    selected={focus.j}
+                    compact={compare}
+                    focusOn={auto}
+                    onFocus={() => follow(!auto)}
+                    branches={compare ? 3 : 5}
+                  />
+                ))}
+              </div>
+            )}
+            {!!path.length && (
+              <div className="branchBar">
+                <GitFork />
+                <span>
+                  Try <b>“{word(selected.choices[focus.j].token)}”</b> instead
+                  of <b>“{word(selected.choices[0].token)}”</b>
+                  {blocked &&
+                    !busy &&
+                    !changed &&
+                    " · Filtered out or end of answer"}
+                </span>
+                <button className="primary" disabled={blocked} onClick={fork}>
+                  {recordedBranch ? "Play this branch" : "Continue here"}
+                </button>
+                <button
+                  className="icon"
+                  aria-label="Cancel branch"
+                  onClick={() => select({ ...focus, j: 0 })}
+                >
+                  <X />
+                </button>
+              </div>
+            )}
             <div className="transport card">
               <div className="player">
                 <button
@@ -637,6 +848,12 @@ function App() {
                   <i className={playing ? "blink" : ""} />
                 </div>
               ))}
+              {!!history.length && (
+                <div className="oldAnswer">
+                  <span>Previous path</span>{" "}
+                  {history.at(-1)?.runs[index]?.steps.at(-1)?.text}
+                </div>
+              )}
               {!busy && time === max && (
                 <p className="end">
                   {ids
@@ -661,6 +878,8 @@ function App() {
             selected={focus.j}
             inspect={(i, j) => inspect(focus.index, i, j)}
             busy={busy || changed}
+            blocked={blocked}
+            recorded={!!recordedBranch}
             options={actual.options}
             prompt={actual.prompt}
             fork={fork}
@@ -690,7 +909,10 @@ function App() {
       {dialog === "settings" && (
         <Settings
           value={options}
+          storyOnly={ids.some((k) => !models[k].chat)}
           save={(v) => {
+            if (v.mode === "chat" && !models[other].chat)
+              second(index === 0 ? 1 : 0);
             configure(v);
             back();
             warn("");
@@ -700,9 +922,20 @@ function App() {
       )}
       {dialog === "download" && (
         <Confirm
-          ids={pendingCompare ? [0, 1] : [pendingModel]}
+          ids={
+            pendingOther !== null
+              ? [pendingModel, pendingOther]
+              : [pendingModel]
+          }
           close={back}
-          go={() => run(forced, pendingCompare, pendingModel)}
+          go={() =>
+            run(
+              forced,
+              pendingOther !== null,
+              pendingModel,
+              pendingOther ?? other,
+            )
+          }
         />
       )}
     </>

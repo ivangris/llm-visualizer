@@ -69,15 +69,21 @@ test("guard runs before loading a model and respects opt-out", () => {
   assert.equal(checkInput("Email sam+test@example.org", false), "");
   assert.equal(checkInput("Tell me a story", true), "");
 });
-test("each example has two actual traces with a single growing answer and unscaled remaining mass", () => {
+test("each example has traces from all compatible models with a single growing answer and unscaled remaining mass", () => {
   assert.equal(examples.length, 7);
   for (const ex of examples) {
-    assert.equal(ex.pair.length, 2);
-    for (const t of ex.pair) {
+    assert.equal(ex.pair.length, ex.options.mode === "chat" ? 2 : 4);
+    for (const [index, t] of ex.pair.entries()) {
       let text = "";
       assert.ok(t.input.length);
       assert.ok(t.steps.length >= 4);
-      for (const s of t.steps) {
+      for (const [i, s] of t.steps.entries()) {
+        assert.equal(s.attention.length, t.input.length + i);
+        near(
+          s.attention.reduce((a, b) => a + b, 0),
+          1,
+        );
+        assert.ok(s.draw >= s.start && s.draw < s.start + s.choices[0].chance);
         const chosen = s.choices[0];
         text += chosen.token;
         assert.equal(s.text, text);
@@ -87,7 +93,7 @@ test("each example has two actual traces with a single growing answer and unscal
           s.choices.length,
         );
         assert.ok(s.choices.reduce((a, c) => a + c.chance, 0) <= 1.000001);
-        assert.equal(s.vocab, 49152);
+        assert.equal(s.vocab, index < 2 ? 49152 : 50257);
         assert.ok(s.eligible <= s.vocab);
       }
       const [a, b] = t.steps;
